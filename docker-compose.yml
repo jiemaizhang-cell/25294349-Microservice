@@ -1,0 +1,135 @@
+version: "3.9"
+
+services:
+  # -----------------------------
+  # Databases
+  # -----------------------------
+  student-db:
+    image: postgres:15
+    container_name: student-db
+    environment:
+      POSTGRES_USER: student
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: students
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    networks:
+      - microservices-net
+
+  course-db:
+    image: postgres:15
+    container_name: course-db
+    environment:
+      POSTGRES_USER: courseuser
+      POSTGRES_PASSWORD: coursepass
+      POSTGRES_DB: coursesdb
+    ports:
+      - "5433:5432"
+    networks:
+      - microservices-net
+
+  enrollment-db:
+    image: postgres:15
+    container_name: enrollment-db
+    environment:
+      POSTGRES_USER: enrolluser
+      POSTGRES_PASSWORD: enrollpass
+      POSTGRES_DB: enrollmentdb
+    ports:
+      - "5434:5432"
+    networks:
+      - microservices-net
+
+  # -----------------------------
+  # Microservices
+  # -----------------------------
+  student-profile:
+    build: ./student-profile
+    container_name: student-profile
+    environment:
+      DATABASE_URL: postgresql://student:password@student-db:5432/students
+      FLASK_ENV: development
+    depends_on:
+      - student-db
+    ports:
+      - "5001:5001"
+    networks:
+      - microservices-net
+
+  course-service:
+    build: ./course-service
+    container_name: course-service
+    environment:
+      DB_USER: courseuser
+      DB_PASSWORD: coursepass
+      DB_NAME: coursesdb
+      DATABASE_URL: postgresql://courseuser:coursepass@course-db:5432/coursesdb
+    depends_on:
+      - course-db
+    ports:
+      - "5002:5002"
+    networks:
+      - microservices-net
+    entrypoint: ["./wait-for-db.sh", "course-db", "courseuser", "coursesdb", "flask", "run", "--host=0.0.0.0", "--port=5002"]
+
+  enrollment-service:
+    build: ./enrollment-service
+    container_name: enrollment-service
+    environment:
+      DB_USER: enrolluser
+      DB_PASSWORD: enrollpass
+      DB_NAME: enrollmentdb
+      DATABASE_URL: postgresql://enrolluser:enrollpass@enrollment-db:5432/enrollmentdb
+      STUDENT_SERVICE_URL: http://student-profile:5001
+      COURSE_SERVICE_URL: http://course-service:5002
+    depends_on:
+      - enrollment-db
+      - student-profile
+      - course-service
+    ports:
+      - "5003:5003"
+    networks:
+      - microservices-net
+    entrypoint: ["./wait-for-db.sh", "enrollment-db", "enrolluser", "enrollmentdb", "flask", "run", "--host=0.0.0.0", "--port=5003"]
+
+  # -----------------------------
+  # Frontend
+  # -----------------------------
+  admin-frontend:
+    build: ./frontend
+    container_name: frontend
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+    environment:
+      CHOKIDAR_USEPOLLING: "true"
+    depends_on:
+      - student-profile
+      - course-service
+      - enrollment-service
+    networks:
+      - microservices-net
+
+  # -----------------------------
+  # Adminer
+  # -----------------------------
+  adminer:
+    image: adminer
+    container_name: adminer
+    restart: always
+    ports:
+      - "9090:8080"
+    depends_on:
+      - student-db
+      - course-db
+      - enrollment-db
+    networks:
+      - microservices-net
+
+networks:
+  microservices-net:
+    driver: bridge
